@@ -10,10 +10,12 @@ const moneyDate=(s?:string|null)=>s?new Date(s.replace(' ','T')).toLocaleString(
 const titleCase=(s:string)=>s.replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase());
 function DonationMap({items,onSelect}:{items:Donation[];onSelect:(d:Donation)=>void}){
  const mapRef=React.useRef<HTMLDivElement|null>(null);
+ const selectRef=React.useRef(onSelect);
+ useEffect(()=>{selectRef.current=onSelect;},[onSelect]);
  useEffect(()=>{
   const L=(window as any).L; const el=mapRef.current;
   if(!L||!el)return;
-  const map=L.map(el).setView([12.9716,77.5946],12);
+  const map=L.map(el,{scrollWheelZoom:false}).setView([12.9716,77.5946],12);
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}).addTo(map);
   // Several donations from one donor share the same coordinates. Group them into
   // one numbered marker so the pins do not hide one another.
@@ -34,7 +36,7 @@ function DonationMap({items,onSelect}:{items:Donation[];onSelect:(d:Donation)=>v
    list.forEach(d=>{
     const item=document.createElement('button'); item.type='button'; item.className='map-popup-item';
     item.textContent=`${d.title||'Food donation'} · ${d.quantity??'Quantity not specified'} ${d.unit||''}`;
-    item.addEventListener('click',()=>onSelect(d)); popup.appendChild(item);
+    item.addEventListener('click',()=>selectRef.current(d)); popup.appendChild(item);
    });
    const note=document.createElement('small'); note.textContent='Approximate donor location only. Exact pickup address is shared after acceptance.'; popup.appendChild(note);
    marker.bindPopup(popup); pins.push(marker);
@@ -42,7 +44,7 @@ function DonationMap({items,onSelect}:{items:Donation[];onSelect:(d:Donation)=>v
   if(pins.length){const group=L.featureGroup(pins);map.fitBounds(group.getBounds().pad(.15));}
   const timer=window.setTimeout(()=>map.invalidateSize(),100);
   return ()=>{window.clearTimeout(timer);map.remove();};
- },[items,onSelect]);
+ },[items]);
  return <div className="donation-map-wrap"><div className="donation-map" ref={mapRef} aria-label="Map of available food donations"/><div className="map-help">Map shows approximate donation locations when coordinates are available. Exact pickup addresses remain private until a match is accepted.</div></div>;
 }
 
