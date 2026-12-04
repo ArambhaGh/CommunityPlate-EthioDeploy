@@ -77,7 +77,7 @@ function api_donation_row($r) {
         'storage'=>isset($r['storage_condition']) ? $r['storage_condition'] : 'not_specified', 'pickup_start'=>$r['pickup_start_time'],
         'pickup_end'=>$r['pickup_end_time'], 'expires_at'=>isset($r['expires_at']) ? $r['expires_at'] : null,
         'status'=>isset($r['lifecycle_status']) ? $r['lifecycle_status'] : $r['status'],
-        'latitude'=>null, 'longitude'=>null);
+        'latitude'=>isset($r['latitude']) && $r['latitude'] !== null ? (float)$r['latitude'] : null, 'longitude'=>isset($r['longitude']) && $r['longitude'] !== null ? (float)$r['longitude'] : null);
 }
 function api_fetch_donation(PDO $db, $id) {
     $hasCategory = api_has_table($db, 'food_categories') && api_has_column($db, 'donations', 'food_category_id');
