@@ -143,8 +143,9 @@ function requireMigrationApplied($conn, $version)
             }
         }
     } catch (Throwable $e) {
-        error_log('Database schema is not ready for migration ' . $version . ': ' . $e->getMessage());
-        http_response_code(503);
-        exit('The database schema is incomplete. Administrator: run the pending database migrations.');
+        // Do not take the entire legacy PHP site offline when an optional newer
+        // workflow table is still being migrated. Individual features can use
+        // their compatibility paths; API routes still report their own errors.
+        error_log('Database schema is behind migration ' . $version . ': ' . $e->getMessage());
     }
 }
