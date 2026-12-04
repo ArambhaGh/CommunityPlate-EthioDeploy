@@ -58,6 +58,16 @@ function api_require_user(PDO $db, $role = null) {
     $u = api_current_user($db); if (!$u) api_respond(array('error'=>'Authentication required'), 401);
     if ($role && $u['role'] !== $role) api_respond(array('error'=>'This action is not available for your account'), 403); return $u;
 }
+function api_has_table(PDO $db, $table) {
+    $q = $db->prepare('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?');
+    $q->execute(array($table));
+    return (int)$q->fetchColumn() > 0;
+}
+function api_has_column(PDO $db, $table, $column) {
+    $q = $db->prepare('SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?');
+    $q->execute(array($table, $column));
+    return (int)$q->fetchColumn() > 0;
+}
 function api_donation_row($r) {
     return array('id'=>(int)$r['id'], 'title'=>$r['description'], 'description'=>$r['description'], 'donor'=>$r['business_name'],
         'address'=>isset($r['public_address']) ? $r['public_address'] : 'Location shared after acceptance',
@@ -70,7 +80,10 @@ function api_donation_row($r) {
         'latitude'=>null, 'longitude'=>null);
 }
 function api_fetch_donation(PDO $db, $id) {
-    $q=$db->prepare("SELECT dn.*, d.business_name, d.address AS donor_address, d.latitude, d.longitude, fc.name AS category_name FROM donations dn JOIN donors d ON d.id=dn.donor_id LEFT JOIN food_categories fc ON fc.id=dn.food_category_id WHERE dn.id=?");
+    $hasCategory = api_has_table($db, 'food_categories') && api_has_column($db, 'donations', 'food_category_id');
+    $categoryJoin = $hasCategory ? ' LEFT JOIN food_categories fc ON fc.id=dn.food_category_id ' : ' ';
+    $categorySelect = $hasCategory ? 'fc.name AS category_name' : 'NULL AS category_name';
+    $q=$db->prepare("SELECT dn.*, d.business_name, d.address AS donor_address, d.latitude, d.longitude, $categorySelect FROM donations dn JOIN donors d ON d.id=dn.donor_id $categoryJoin WHERE dn.id=?");
     $q->execute(array((int)$id)); return $q->fetch();
 }
 function api_can_view_donation(PDO $db, $u, $donation) {
@@ -230,8 +243,32 @@ try {
         api_respond(array('token'=>$raw,'token_type'=>'Bearer','expires_at'=>$expires,'user'=>array('id'=>(int)$r['id'],'role'=>$role)),200);
     }
     if ($method==='GET' && $path==='/donations') {
-        $sql="SELECT dn.*,d.business_name,d.latitude,d.longitude,fc.name AS category_name FROM donations dn JOIN donors d ON d.id=dn.donor_id LEFT JOIN food_categories fc ON fc.id=dn.food_category_id WHERE dn.lifecycle_status IN ('pending','matched') AND LEAST(dn.pickup_end_time,COALESCE(dn.expires_at,dn.pickup_end_time))>NOW() ORDER BY dn.pickup_end_time ASC LIMIT 100";
-        $rows=$db->query($sql)->fetchAll();$data=array();foreach($rows as $r){$r['public_address']='Location shared after acceptance';$data[]=api_donation_row($r);}api_respond(array('data'=>$data),200);
+        // Support both the current structured schema and the original baseline
+        // schema while the host's additive migrations are being brought up to date.
+        $hasLifecycle = api_has_column($db, 'donations', 'lifecycle_status');
+        $hasExpiry = api_has_column($db, 'donations', 'expires_at');
+        $hasCategory = api_has_table($db, 'food_categories') && api_has_column($db, 'donations', 'food_category_id');
+        $categoryJoin = $hasCategory ? ' LEFT JOIN food_categories fc ON fc.id=dn.food_category_id ' : ' ';
+        $categorySelect = $hasCategory ? 'fc.name AS category_name' : 'NULL AS category_name';
+        $availability = $hasLifecycle
+            ? "dn.lifecycle_status IN ('pending','matched')"
+            : "dn.status = 'approved'";
+        $deadline = $hasExpiry
+            ? 'LEAST(dn.pickup_end_time, COALESCE(dn.expires_at, dn.pickup_end_time))'
+            : 'dn.pickup_end_time';
+        $sql = "SELECT dn.*, d.business_name, d.latitude, d.longitude, $categorySelect
+                FROM donations dn
+                JOIN donors d ON d.id=dn.donor_id
+                $categoryJoin
+                WHERE $availability AND $deadline > NOW()
+                ORDER BY dn.pickup_end_time ASC LIMIT 100";
+        $rows=$db->query($sql)->fetchAll();
+        $data=array();
+        foreach($rows as $r){
+            $r['public_address']='Location shared after acceptance';
+            $data[]=api_donation_row($r);
+        }
+        api_respond(array('data'=>$data),200);
     }
     if ($method==='GET' && $path==='/auth/me') { $u=api_require_user($db);$p=api_profile($db,$u);if(!$p)api_respond(array('error'=>'Account not found'),404);api_respond(array('user'=>$p),200); }
     if ($method==='POST' && $path==='/auth/logout') { $u=api_require_user($db);$db->prepare('DELETE FROM api_tokens WHERE id=?')->execute(array($u['token_id']));api_respond(array('ok'=>true),200); }
