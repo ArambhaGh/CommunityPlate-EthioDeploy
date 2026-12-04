@@ -120,7 +120,17 @@ function requireMigrationApplied($conn, $version)
         );
         $present = [];
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-            $present[$row['table_name']][$row['column_name']] = true;
+            // PDO drivers may return information_schema aliases in different
+            // cases (TABLE_NAME / table_name). Normalize keys before reading.
+            $row = array_change_key_case($row, CASE_LOWER);
+            $tableName = $row['table_name'] ?? null;
+            $columnName = $row['column_name'] ?? null;
+
+            if (!is_string($tableName) || !is_string($columnName)) {
+                continue;
+            }
+
+            $present[strtolower($tableName)][strtolower($columnName)] = true;
         }
         foreach ($requiredSchema as $table => $columns) {
             if (!isset($present[$table])) {
