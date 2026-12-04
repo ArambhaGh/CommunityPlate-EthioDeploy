@@ -1,21 +1,30 @@
 -- 005: donation lifecycle, pickups, status history and in-app notifications.
---
--- donations.lifecycle_status becomes the source of truth for the fulfilment workflow
--- (created > pending > matched > accepted > pickup_scheduled > picked_up > delivered > completed,
---  plus rejected, cancelled, expired). The original donations.status column is kept and is written
--- by the workflow service in step with it, so every older page that reads it keeps working.
---
--- Backfill (only where lifecycle_status is still the default 'created'):
---   status approved -> pending (matched if M6 already stored suggestions for it)
---   status expired  -> expired,  status denied -> rejected,  status pending -> stays created.
--- Nothing is deleted. Requires MariaDB 10.2+.
+-- Safe to resume if MySQL applied only part of this migration before a deploy/restart.
+-- MySQL DDL auto-commits, so every ALTER below checks whether its object already exists.
 
-ALTER TABLE donations
-    ADD COLUMN lifecycle_status VARCHAR(20) NOT NULL DEFAULT 'created';
+-- Add lifecycle_status only when it is missing.
+SET @ddl = IF(
+    (SELECT COUNT(*) FROM information_schema.columns
+     WHERE table_schema = DATABASE() AND table_name = 'donations'
+       AND column_name = 'lifecycle_status') = 0,
+    'ALTER TABLE donations ADD COLUMN lifecycle_status VARCHAR(20) NOT NULL DEFAULT ''created''',
+    'SELECT 1'
+);
+PREPARE migration_stmt FROM @ddl;
+EXECUTE migration_stmt;
+DEALLOCATE PREPARE migration_stmt;
 
-ALTER TABLE donations
-    ADD CONSTRAINT chk_donations_lifecycle CHECK (lifecycle_status IN
-        ('created', 'pending', 'matched', 'accepted', 'pickup_scheduled', 'picked_up', 'delivered', 'completed', 'rejected', 'cancelled', 'expired'));
+-- Add the lifecycle constraint only when absent.
+SET @ddl = IF(
+    (SELECT COUNT(*) FROM information_schema.table_constraints
+     WHERE constraint_schema = DATABASE() AND table_name = 'donations'
+       AND constraint_name = 'chk_donations_lifecycle') = 0,
+    'ALTER TABLE donations ADD CONSTRAINT chk_donations_lifecycle CHECK (lifecycle_status IN (''created'', ''pending'', ''matched'', ''accepted'', ''pickup_scheduled'', ''picked_up'', ''delivered'', ''completed'', ''rejected'', ''cancelled'', ''expired''))',
+    'SELECT 1'
+);
+PREPARE migration_stmt FROM @ddl;
+EXECUTE migration_stmt;
+DEALLOCATE PREPARE migration_stmt;
 
 UPDATE donations SET lifecycle_status = 'pending' WHERE lifecycle_status = 'created' AND status = 'approved';
 UPDATE donations d SET d.lifecycle_status = 'matched'
@@ -24,14 +33,41 @@ UPDATE donations d SET d.lifecycle_status = 'matched'
 UPDATE donations SET lifecycle_status = 'expired' WHERE lifecycle_status = 'created' AND status = 'expired';
 UPDATE donations SET lifecycle_status = 'rejected' WHERE lifecycle_status = 'created' AND status = 'denied';
 
-CREATE INDEX idx_donations_lifecycle_end ON donations (lifecycle_status, pickup_end_time);
+-- Add lifecycle index only when absent.
+SET @ddl = IF(
+    (SELECT COUNT(*) FROM information_schema.statistics
+     WHERE table_schema = DATABASE() AND table_name = 'donations'
+       AND index_name = 'idx_donations_lifecycle_end') = 0,
+    'CREATE INDEX idx_donations_lifecycle_end ON donations (lifecycle_status, pickup_end_time)',
+    'SELECT 1'
+);
+PREPARE migration_stmt FROM @ddl;
+EXECUTE migration_stmt;
+DEALLOCATE PREPARE migration_stmt;
 
--- A recipient can now also withdraw after accepting ('withdrawn': counts against its reliability) and a donation
--- can be cancelled under an accepted match ('cancelled': not the recipient's fault). 'rejected' = declined before accepting.
-ALTER TABLE matches DROP CHECK chk_matches_status;
-ALTER TABLE matches ADD CONSTRAINT chk_matches_status CHECK (status IN ('suggested', 'accepted', 'rejected', 'withdrawn', 'cancelled', 'expired'));
+-- Replace the original matches status check with the workflow states.
+SET @ddl = IF(
+    (SELECT COUNT(*) FROM information_schema.table_constraints
+     WHERE constraint_schema = DATABASE() AND table_name = 'matches'
+       AND constraint_name = 'chk_matches_status') > 0,
+    'ALTER TABLE matches DROP CHECK chk_matches_status',
+    'SELECT 1'
+);
+PREPARE migration_stmt FROM @ddl;
+EXECUTE migration_stmt;
+DEALLOCATE PREPARE migration_stmt;
 
--- Every lifecycle change, who made it and when. Used for the timeline and for measuring matching time.
+SET @ddl = IF(
+    (SELECT COUNT(*) FROM information_schema.table_constraints
+     WHERE constraint_schema = DATABASE() AND table_name = 'matches'
+       AND constraint_name = 'chk_matches_status') = 0,
+    'ALTER TABLE matches ADD CONSTRAINT chk_matches_status CHECK (status IN (''suggested'', ''accepted'', ''rejected'', ''withdrawn'', ''cancelled'', ''expired''))',
+    'SELECT 1'
+);
+PREPARE migration_stmt FROM @ddl;
+EXECUTE migration_stmt;
+DEALLOCATE PREPARE migration_stmt;
+
 CREATE TABLE IF NOT EXISTS donation_status_history (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
     donation_id {{donations.id}} NOT NULL,
@@ -47,7 +83,6 @@ CREATE TABLE IF NOT EXISTS donation_status_history (
     CONSTRAINT chk_history_to CHECK (to_status IN ('created', 'pending', 'matched', 'accepted', 'pickup_scheduled', 'picked_up', 'delivered', 'completed', 'rejected', 'cancelled', 'expired'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- One pickup per accepted match. Holds timestamps only; the state itself lives on the donation, so it cannot disagree.
 CREATE TABLE IF NOT EXISTS pickups (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
     match_id BIGINT UNSIGNED NOT NULL,
@@ -61,7 +96,6 @@ CREATE TABLE IF NOT EXISTS pickups (
     CONSTRAINT chk_pickups_delivered_after_pickup CHECK (delivered_at IS NULL OR (picked_up_at IS NOT NULL AND delivered_at >= picked_up_at))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- In-app notifications. Exactly one of donor_id / recipient_id is set, so both have real foreign keys.
 CREATE TABLE IF NOT EXISTS notifications (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
     donor_id {{donors.id}} NULL,
