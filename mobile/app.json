@@ -1,0 +1,26 @@
+{
+  "expo": {
+    "name": "Community Plate",
+    "slug": "community-plate",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "backgroundColor": "#153f34"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "org.communityplate.app"
+    },
+    "android": {
+      "package": "org.communityplate.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#d7ef86"
+      }
+    },
+    "plugins": [
+      "expo-secure-store",
+      "expo-asset"
+    ]
+  }
+}

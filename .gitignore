@@ -1,0 +1,15 @@
+# Local secrets and machine-specific configuration
+.env
+.env.*
+!.env.example
+config/local.php
+
+# Dependencies and generated local state
+node_modules/
+mobile/node_modules/
+web/node_modules/
+.expo/
+mobile/.expo/
+.DS_Store
+*.log
+web/tsconfig.tsbuildinfo
