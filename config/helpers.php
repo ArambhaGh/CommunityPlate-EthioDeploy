@@ -74,16 +74,49 @@ function donationExtraDetailsHtml($donation) {
 // Donors ranked by donations that actually reached people (completed), then by real meals delivered.
 // Meals are only counted for donations recorded in meals; nothing is estimated.
 function getTopDonors($conn, $limit = 10) {
-    $limit = (int)$limit; // force integer to prevent injection
-    $sql = "SELECT d.id, d.business_name, d.address, COUNT(dn.id) AS total_donations,
-                   COALESCE(SUM(CASE WHEN dn.quantity_unit = 'meals' THEN dn.quantity_value ELSE 0 END), 0) AS meals
-            FROM donors d
-            JOIN donations dn ON dn.donor_id = d.id AND dn.lifecycle_status = 'completed'
-            GROUP BY d.id, d.business_name, d.address
-            ORDER BY total_donations DESC, meals DESC, d.id ASC
-            LIMIT $limit";
+    $limit = max(1, min(100, (int)$limit)); // force integer and sensible bounds
 
-    return $conn->query($sql); // simple query since no placeholders remain
+    // New workflow schema: count only donations explicitly marked completed.
+    $hasLifecycle = (int)$conn->query(
+        "SELECT COUNT(*) FROM information_schema.columns
+         WHERE table_schema = DATABASE()
+           AND table_name = 'donations'
+           AND column_name = 'lifecycle_status'"
+    )->fetchColumn() > 0;
+
+    if ($hasLifecycle) {
+        $hasQuantity = (int)$conn->query(
+            "SELECT COUNT(*) FROM information_schema.columns
+             WHERE table_schema = DATABASE()
+               AND table_name = 'donations'
+               AND column_name IN ('quantity_unit', 'quantity_value')"
+        )->fetchColumn() === 2;
+
+        $mealExpression = $hasQuantity
+            ? "COALESCE(SUM(CASE WHEN dn.quantity_unit = 'meals' THEN dn.quantity_value ELSE 0 END), 0)"
+            : "0";
+
+        $sql = "SELECT d.id, d.business_name, d.address, COUNT(dn.id) AS total_donations,
+                       $mealExpression AS meals
+                FROM donors d
+                JOIN donations dn ON dn.donor_id = d.id AND dn.lifecycle_status = 'completed'
+                GROUP BY d.id, d.business_name, d.address
+                ORDER BY total_donations DESC, meals DESC, d.id ASC
+                LIMIT $limit";
+        return $conn->query($sql);
+    }
+
+    // Legacy schema fallback: a donation counts only when a reservation records pickup.
+    // Older databases do not have reliable meal quantities, so show zero rather than inventing a number.
+    $sql = "SELECT d.id, d.business_name, d.address,
+                   COUNT(DISTINCT dn.id) AS total_donations, 0 AS meals
+            FROM donors d
+            JOIN donations dn ON dn.donor_id = d.id
+            JOIN reservations r ON r.donation_id = dn.id AND r.status = 'picked_up'
+            GROUP BY d.id, d.business_name, d.address
+            ORDER BY total_donations DESC, d.id ASC
+            LIMIT $limit";
+    return $conn->query($sql);
 }
 
 
