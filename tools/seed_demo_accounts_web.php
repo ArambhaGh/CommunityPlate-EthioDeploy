@@ -41,7 +41,8 @@ function cp_add_donation(PDO $db,int $donorId,array $item,string $state='pending
   'donor_id'=>$donorId,'description'=>$description,
   'pickup_instructions'=>'Fictional teacher-demo listing. Exact pickup instructions are shared after an organisation accepts.',
   'pickup_start_time'=>$date.' 11:00:00','pickup_end_time'=>$date.' 15:00:00',
-  'status'=>'approved','quantity'=>$item['quantity'].' '.$item['unit'],
+  // Legacy status must mirror the workflow state: created listings wait for admin review.
+  'status'=>$state==='created'?'pending':'approved','quantity'=>$item['quantity'].' '.$item['unit'],
   'is_vegetarian'=>in_array($diet,['vegetarian','vegan','mixed'],true)?1:0,
   'is_vegan'=>$diet==='vegan'?1:0,'is_Non_Veg'=>in_array($diet,['non_vegetarian','mixed'],true)?1:0
  ];
@@ -135,11 +136,32 @@ try{
   for($j=0;$j<2;$j++){
    $item=$food[($di*2+$j)%count($food)];
    $listing=['description'=>$item[0].' — Demo batch '.($di+1).'.'.($j+1),'quantity'=>$item[1],'unit'=>$item[2],'category'=>$item[3],'diet'=>$item[4],'storage'=>$item[5],'date'=>date('Y-m-d',strtotime('+'.(3+$di+$j).' days'))];
-   $res=cp_add_donation($db,$donorIds[$di],$listing,'pending');$res['created']?$created++:$existing++;
+   // Keep three listings available publicly; leave the remaining seven awaiting admin approval.
+   $workflowState=($di*2+$j)<3?'pending':'created';
+   $res=cp_add_donation($db,$donorIds[$di],$listing,$workflowState);$res['created']?$created++:$existing++;
   }
   // Clearly fictional completed examples make the teacher-demo leaderboard meaningful.
   $done=['description'=>$donor[0].' — completed demo donation','quantity'=>20+$di*5,'unit'=>'meals','category'=>1,'diet'=>'vegetarian','storage'=>'refrigerated','date'=>date('Y-m-d',strtotime('-'.(2+$di).' days'))];
   $res=cp_add_donation($db,$donorIds[$di],$done,'completed');if($res['created'])$completed++;
+ }
+ // Convert the seven already-seeded sample batches into the admin review queue.
+ // Only touch original seeder-created rows that have never been actioned by an admin.
+ $q=$db->query("SELECT dn.id FROM donations dn
+  WHERE dn.description LIKE '% — Demo batch %' AND dn.lifecycle_status='pending'
+    AND EXISTS (SELECT 1 FROM donation_status_history h
+      WHERE h.donation_id=dn.id AND h.from_status IS NULL AND h.to_status='pending'
+        AND h.actor_role='system' AND h.note='Fictional teacher-demo sample record')
+    AND NOT EXISTS (SELECT 1 FROM donation_status_history h2
+      WHERE h2.donation_id=dn.id AND h2.actor_role='admin')
+  ORDER BY dn.id ASC");
+ $reviewIds=array_slice($q->fetchAll(PDO::FETCH_COLUMN),3);
+ foreach($reviewIds as $reviewId){
+  $db->prepare("UPDATE donations SET lifecycle_status='created',status='pending' WHERE id=? AND lifecycle_status='pending'")
+     ->execute([(int)$reviewId]);
+  $db->prepare("UPDATE donation_status_history SET to_status='created'
+    WHERE donation_id=? AND from_status IS NULL AND actor_role='system'
+      AND note='Fictional teacher-demo sample record' AND to_status='pending'")
+     ->execute([(int)$reviewId]);
  }
  $db->prepare('DELETE FROM login_attempts WHERE (role=? AND identifier=?) OR (role=? AND identifier=?) OR (role=? AND identifier=?)')
   ->execute(['donor','demo.donor@communityplate.local','recipient','demo.ngo@communityplate.local','admin','demo_admin']);
