@@ -343,7 +343,41 @@ try {
     if (preg_match('#^/donations/(\d+)$#',$path,$m) && $method==='GET') { $u=api_require_user($db);$d=api_require_donation($db,(int)$m[1],$u);$shareLocation=$u['role']==='admin'||($u['role']==='donor'&&(int)$d['donor_id']===(int)$u['id']);if($u['role']==='recipient'){$q=$db->prepare("SELECT 1 FROM matches WHERE donation_id=? AND recipient_id=? AND status='accepted' LIMIT 1");$q->execute(array((int)$m[1],$u['id']));$shareLocation=(bool)$q->fetchColumn();}$d['public_address']=$shareLocation?$d['donor_address']:'Location shared after acceptance';$out=api_donation_row($d);$out['pickup_instructions']=$shareLocation?$d['pickup_instructions']:null;$out['donor_address']=$shareLocation?$d['donor_address']:null;$out['latitude']=$shareLocation?$d['latitude']:null;$out['longitude']=$shareLocation?$d['longitude']:null;$extra=array();if($u['role']==='admin'){$q=$db->prepare("SELECT m.*,r.organization_name,r.display_name FROM matches m JOIN recipients r ON r.id=m.recipient_id WHERE m.donation_id=? ORDER BY m.rank_position ASC,m.score DESC");$q->execute(array((int)$m[1]));$extra=$q->fetchAll();foreach($extra as &$x){$x['score']=(float)$x['score'];$x['score_breakdown']=json_decode($x['score_breakdown']?$x['score_breakdown']:'{}',true);}unset($x);}api_respond(array('donation'=>$out,'history'=>(new DonationWorkflow($db))->history((int)$m[1]),'matches'=>$extra),200); }
 
     if ($method==='GET' && $path==='/admin/donations') { $u=api_require_user($db,'admin');$status=isset($_GET['status'])?$_GET['status']:'';$sql="SELECT dn.*,d.business_name,d.latitude,d.longitude,fc.name AS category_name FROM donations dn JOIN donors d ON d.id=dn.donor_id LEFT JOIN food_categories fc ON fc.id=dn.food_category_id";$params=array();if($status!==''){$sql.=' WHERE dn.lifecycle_status=?';$params[]=$status;}$sql.=' ORDER BY dn.created_at DESC LIMIT 300';$q=$db->prepare($sql);$q->execute($params);$rows=$q->fetchAll();$data=array();foreach($rows as $r){$r['public_address']='';$data[]=api_donation_row($r);}$flags=(int)$db->query("SELECT COUNT(*) FROM flags WHERE status='pending'")->fetchColumn();api_respond(array('data'=>$data,'pending_flags'=>$flags),200); }
-    if ($method==='GET' && $path==='/admin/analytics') { $u=api_require_user($db,'admin');$a=new AnalyticsService($db);api_respond(array('overview'=>$a->overview(),'summary'=>$a->summary(),'accounts'=>$a->accounts(),'donations'=>$a->donationCounts(),'monthly'=>$a->monthlyTrends()),200); }
+    if ($method==='GET' && $path==='/admin/analytics') {
+        $u=api_require_user($db,'admin');
+        try {
+            $a=new AnalyticsService($db);
+            api_respond(array('overview'=>$a->overview(),'summary'=>$a->summary(),'accounts'=>$a->accounts(),'donations'=>$a->donationCounts(),'monthly'=>$a->monthlyTrends()),200);
+        } catch (Throwable $analyticsError) {
+            // Supplementary analytics must not break moderation or organisation management.
+            error_log('Community Plate admin analytics fallback: '.$analyticsError->getMessage());
+            $accounts=array(
+                'donors'=>(int)$db->query('SELECT COUNT(*) FROM donors')->fetchColumn(),
+                'recipients'=>(int)$db->query('SELECT COUNT(*) FROM recipients')->fetchColumn(),
+                'admins'=>(int)$db->query('SELECT COUNT(*) FROM admins')->fetchColumn(),
+                'verified_recipients'=>api_has_column($db,'recipients','is_verified')
+                    ? (int)$db->query('SELECT COUNT(*) FROM recipients WHERE is_verified=1'.(api_has_column($db,'recipients','is_active')?' AND is_active=1':''))->fetchColumn() : 0
+            );
+            $states=array_fill_keys(array('created','pending','matched','accepted','pickup_scheduled','picked_up','delivered','completed','rejected','cancelled','expired'),0);
+            if (api_has_column($db,'donations','lifecycle_status')) {
+                foreach($db->query('SELECT lifecycle_status,COUNT(*) AS c FROM donations GROUP BY lifecycle_status') as $row) {
+                    if (isset($states[$row['lifecycle_status']])) $states[$row['lifecycle_status']]=(int)$row['c'];
+                }
+            } else {
+                foreach($db->query('SELECT status,COUNT(*) AS c FROM donations GROUP BY status') as $row) {
+                    $mapped=$row['status']==='approved'?'pending':($row['status']==='denied'?'rejected':($row['status']==='expired'?'expired':'created'));
+                    $states[$mapped]+=(int)$row['c'];
+                }
+            }
+            $total=array_sum($states);$finished=$states['completed']+$states['expired']+$states['cancelled'];
+            $donations=array('by_state'=>$states,'total'=>$total,'awaiting_approval'=>$states['created'],
+                'available'=>$states['pending']+$states['matched'],'not_yet_accepted'=>$states['created']+$states['pending']+$states['matched'],
+                'completed'=>$states['completed'],'completion_rate'=>$finished>0?$states['completed']/$finished:null);
+            $summary=array('total_users'=>$accounts['donors']+$accounts['recipients'],'total_donations'=>$total,
+                'completed_donations'=>$states['completed'],'awaiting_approval'=>$states['created']);
+            api_respond(array('overview'=>array(),'summary'=>$summary,'accounts'=>$accounts,'donations'=>$donations,'monthly'=>array()),200);
+        }
+    }
     if ($method==='GET' && $path==='/admin/recipients') { $u=api_require_user($db,'admin');$q=$db->query('SELECT id,display_name,organization_name,email,phone,address,capacity_meals,max_radius_km,is_verified,is_active,created_at FROM recipients ORDER BY created_at DESC');api_respond(array('data'=>$q->fetchAll()),200); }
     if ($method==='POST' && preg_match('#^/admin/recipients/(\d+)/(verify|deactivate|activate)$#',$path,$m)) { $u=api_require_user($db,'admin');$active=$m[2]==='deactivate'?0:1;$verified=$m[2]==='verify'?1:null;if($verified!==null)$q=$db->prepare('UPDATE recipients SET is_verified=1,is_active=1 WHERE id=?');else $q=$db->prepare('UPDATE recipients SET is_active=? WHERE id=?');$verified!==null?$q->execute(array((int)$m[1])):$q->execute(array($active,(int)$m[1]));api_respond(array('ok'=>true),200); }
     if ($method==='GET' && $path==='/admin/flags') { $u=api_require_user($db,'admin');$q=$db->query('SELECT * FROM flags ORDER BY created_at DESC LIMIT 200');api_respond(array('data'=>$q->fetchAll()),200); }
