@@ -13,7 +13,7 @@ if (is_file(__DIR__ . '/local.php')) {
 
 // The newest migration this code needs. If the database is behind, pages show a clear message.
 if (!defined('APP_REQUIRED_MIGRATION')) {
-    define('APP_REQUIRED_MIGRATION', '005_workflow');
+    define('APP_REQUIRED_MIGRATION', '006_api_tokens');
 }
 
 if (!defined('APP_DEBUG')) {
