@@ -233,16 +233,6 @@ try {
         $b=api_body(); $role=isset($b['role'])?$b['role']:''; $identifier=trim((string)(isset($b['email'])?$b['email']:(isset($b['username'])?$b['username']:''))); $password=(string)(isset($b['password'])?$b['password']:'');
         if(!in_array($role,array('donor','recipient','admin'),true)||$identifier===''||$password==='')api_respond(array('error'=>'Enter a valid role, username/email and password'),422);
         if(api_login_locked($db,$role,$identifier))api_respond(array('error'=>'Too many attempts. Wait 15 minutes and try again.'),429);
-        if ($role === 'admin' && $identifier === 'demo_admin') {
-            // Reproducible classroom demo account. Keep this limited to the
-            // explicit demo username; never seed or overwrite real admin users.
-            $demoHash = password_hash('CommunityPlate@2026', PASSWORD_DEFAULT);
-            $seed = $db->prepare(
-                'INSERT INTO admins (username, password_hash) VALUES (?, ?)
-                 ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash)'
-            );
-            $seed->execute(array('demo_admin', $demoHash));
-        }
         if($role==='admin'){$q=$db->prepare('SELECT id,password_hash FROM admins WHERE username=? LIMIT 1');$q->execute(array($identifier));}
         else{$table=$role==='donor'?'donors':'recipients';$col=$role==='donor'?'contact_email':'email';$q=$db->prepare("SELECT id,password_hash".($role==='recipient'?',is_active':'')." FROM `$table` WHERE `$col`=? LIMIT 1");$q->execute(array($identifier));}
         $r=$q->fetch(); $valid=$r&&password_verify($password,$r['password_hash'])&&($role!=='recipient'||(int)$r['is_active']===1);
