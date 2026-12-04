@@ -58,7 +58,17 @@ function App(){
    const n=await request<{data:Notice[]}>('/notifications').catch(()=>({data:[]}));setNotices(n.data||[]);if(u.role!=='admin'){const p=await request<{profile:any}>('/profile');setProfileForm(p.profile||{});}
    if(u.role==='donor'){const [d,st]=await Promise.all([request<{data:Donation[]}>('/donations/mine'),request<{stats:any}>('/dashboard')]);setItems(d.data);setAnalytics({stats:st.stats});}
    else if(u.role==='recipient'){const [m,a,st]=await Promise.all([request<{data:Donation[]}>('/recipient/matches'),request<{data:Donation[]}>('/recipient/assignments'),request<{stats:any}>('/dashboard')]);setItems(m.data);setAssignments(a.data);setAnalytics({stats:st.stats});}
-   else {const [d,a,r,f]=await Promise.all([request<{data:Donation[]}>('/admin/donations'),request('/admin/analytics'),request<{data:any[]}>('/admin/recipients'),request<{data:any[]}>('/admin/flags')]);setAdminItems(d.data);setAnalytics(a);setRecipients(r.data);setFlags(f.data);}
+   else {
+     // Isolate admin panels so an optional analytics/report failure cannot blank
+     // the moderation queue or organisation-management table.
+     const [d,a,r,f]=await Promise.all([
+       request<{data:Donation[]}>('/admin/donations').catch(e=>{setError('Moderation could not load: '+(e as Error).message);return {data:[]} as any}),
+       request('/admin/analytics').catch(e=>{setError('Analytics could not load: '+(e as Error).message);return {accounts:{},donations:{by_state:{},total:0,awaiting_approval:0,completed:0,available:0}} as any}),
+       request<{data:any[]}>('/admin/recipients').catch(e=>{setError('Organisations could not load: '+(e as Error).message);return {data:[]} as any}),
+       request<{data:any[]}>('/admin/flags').catch(e=>{setError('Reports could not load: '+(e as Error).message);return {data:[]} as any})
+     ]);
+     setAdminItems(d.data||[]);setAnalytics(a);setRecipients(r.data||[]);setFlags(f.data||[]);
+   }
  }catch(e){setError((e as Error).message)}finally{setBusy(false)}};
  useEffect(()=>{refreshPublic();const token=localStorage.getItem('cp_token');if(token)me().then(r=>{setUser(r.user);setPage('dashboard');refreshDashboard(r.user)}).catch(()=>localStorage.removeItem('cp_token'))},[]);
  const filtered=useMemo(()=>items.filter(x=>`${x.title} ${x.category} ${x.donor} ${x.address}`.toLowerCase().includes(search.toLowerCase())),[items,search]);
