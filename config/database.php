@@ -1,30 +1,51 @@
 <?php
 require_once __DIR__ . '/bootstrap.php';
 
-// Credentials default to a stock XAMPP install. Override via environment variables or config/local.php.
+// Read environment variables from the common PHP sources. Some PHP-FPM
+// configurations expose injected variables through $_SERVER/$_ENV rather
+// than getenv(), so check all three before falling back to local XAMPP values.
+function app_env_value($name)
+{
+    $value = getenv($name);
+    if ($value !== false && $value !== '') {
+        return $value;
+    }
+
+    foreach ([$_SERVER[$name] ?? null, $_ENV[$name] ?? null] as $value) {
+        if (is_string($value) && $value !== '') {
+            return $value;
+        }
+    }
+
+    return null;
+}
+
+// Prefer the platform-provided DATABASE_URL. Never hard-code production
+// credentials in this file; local XAMPP can still use config/local.php or
+// DB_HOST/DB_USER/DB_PASS/DB_NAME environment variables.
 if (!defined('DB_TYPE')) {
-    $database_url = getenv('DATABASE_URL');
+    $databaseUrl = app_env_value('DATABASE_URL');
 
-    if ($database_url) {
-        $db_url = parse_url($database_url);
-
-        if ($db_url === false || ($db_url['scheme'] ?? '') !== 'mysql') {
-            throw new RuntimeException('Invalid MySQL DATABASE_URL configuration.');
+    if ($databaseUrl !== null) {
+        $dbUrl = parse_url($databaseUrl);
+        if ($dbUrl === false || strtolower($dbUrl['scheme'] ?? '') !== 'mysql' || empty($dbUrl['host']) || empty($dbUrl['user']) || !isset($dbUrl['pass']) || empty($dbUrl['path'])) {
+            error_log('DATABASE_URL is present but is not a valid MySQL connection URL.');
+            throw new RuntimeException('Invalid MySQL database configuration.');
         }
 
         define('DB_TYPE', 'mysql');
-        define('DB_HOST', $db_url['host'] ?? 'localhost');
-        define('DB_USER', rawurldecode($db_url['user'] ?? ''));
-        define('DB_PASS', rawurldecode($db_url['pass'] ?? ''));
-        define('DB_NAME', ltrim($db_url['path'] ?? '', '/'));
-        define('DB_PORT', $db_url['port'] ?? 3306);
+        define('DB_HOST', $dbUrl['host']);
+        define('DB_USER', rawurldecode($dbUrl['user']));
+        define('DB_PASS', rawurldecode($dbUrl['pass']));
+        define('DB_NAME', rawurldecode(ltrim($dbUrl['path'], '/')));
+        define('DB_PORT', isset($dbUrl['port']) ? (int) $dbUrl['port'] : 3306);
     } else {
-        define('DB_TYPE', 'mysql');
-        define('DB_HOST', getenv('DB_HOST') ?: 'localhost');
-        define('DB_USER', getenv('DB_USER') ?: 'root');
-        define('DB_PASS', getenv('DB_PASS') !== false ? getenv('DB_PASS') : '');
-        define('DB_NAME', getenv('DB_NAME') ?: 'community_plate');
-        define('DB_PORT', getenv('DB_PORT') ?: 3306);
+        define('DB_TYPE', app_env_value('DB_TYPE') ?: 'mysql');
+        define('DB_HOST', app_env_value('DB_HOST') ?: 'localhost');
+        define('DB_USER', app_env_value('DB_USER') ?: 'root');
+        define('DB_PASS', app_env_value('DB_PASS') ?? '');
+        define('DB_NAME', app_env_value('DB_NAME') ?: 'community_plate');
+        define('DB_PORT', (int) (app_env_value('DB_PORT') ?: 3306));
     }
 }
 
@@ -39,6 +60,7 @@ function getDbConnection()
     $options = [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_TIMEOUT => 8,
     ];
 
     try {
@@ -46,7 +68,7 @@ function getDbConnection()
             $dsn = "pgsql:host=" . DB_HOST . ";port=" . DB_PORT . ";dbname=" . DB_NAME;
             $conn = new PDO($dsn, DB_USER, DB_PASS, $options);
         } else {
-            $dsn = "mysql:host=" . DB_HOST . ";port=" . DB_PORT . ";dbname=" . DB_NAME . ";charset=utf8mb4";
+            $dsn = "mysql:host=" . DB_HOST . ";port=" . (int) DB_PORT . ";dbname=" . DB_NAME . ";charset=utf8mb4";
             $conn = new PDO($dsn, DB_USER, DB_PASS, $options);
             // Set the database session timezone after connecting.
             $conn->exec("SET time_zone = '" . APP_DB_TZ_OFFSET . "'");
