@@ -102,7 +102,24 @@ try {
     $path = '/' . ltrim($path, '/');
     if ($path === '/') { $path = '/'; }
     if ($method==='GET' && $path==='/health') api_respond(array('ok'=>true,'service'=>'Community Plate API','version'=>'v1'),200);
-    if ($path!=='/health') { $migrationCheck=$db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'api_tokens'");if((int)$migrationCheck->fetchColumn()!==1)api_respond(array('error'=>'API database migration 006_api_tokens is not applied.'),503); }
+
+    // Demo-friendly bootstrap: migration 006 is a single additive table. If the
+    // hosting database has not run the CLI migration yet, create that table here
+    // so authentication can still be demonstrated. The normal migration remains
+    // safe to run later because it uses CREATE TABLE IF NOT EXISTS.
+    $db->exec("CREATE TABLE IF NOT EXISTS api_tokens (
+        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+        owner_type VARCHAR(20) NOT NULL,
+        owner_id INT NOT NULL,
+        token_hash CHAR(64) NOT NULL UNIQUE,
+        label VARCHAR(80) NULL,
+        expires_at DATETIME NOT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        last_used_at DATETIME NULL,
+        KEY idx_api_tokens_owner (owner_type, owner_id),
+        KEY idx_api_tokens_expiry (expires_at),
+        CONSTRAINT chk_api_tokens_owner CHECK (owner_type IN ('donor', 'recipient', 'admin'))
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 
 
     if ($method==='POST' && $path==='/auth/register') {
