@@ -103,9 +103,27 @@ it only takes three values (0.3 / 0.6 / 1.0), so it makes big jumps between orga
 These weights are reasoned defaults, not learned values; if category preference should matter less, lower `w_compatibility` in `matching_config` and re-run the script.
 
 ## Limitations (say these before an examiner does)
-- Weights are heuristic. There is no historical data to learn them from, so machine learning is deliberately not used. It becomes worthwhile only after hundreds of real completed matches, with "accepted and completed" as the label.
+- The original weighted scorer remains the safe fallback. An optional supervised ML sidecar is now available; it is only activated after a model has been trained from real labelled match outcomes. Do not describe it as trained until the model artifact exists and its held-out metrics have been reviewed.
 - Capacity is in meals. Donations measured in kg, items or litres are not converted (any conversion factor would be invented), so for them capacity is neutral. The donation form encourages entering meals.
 - Allergen flags are what the donor ticked. An unticked box is treated as "does not contain", so donors must tick honestly; the form asks explicitly.
 - Reliability combines the workflow's real outcomes (completed donations versus withdrawals and uncollected expiries) with the original `reservations` table, if it holds any history. A donor cancelling, or declining before accepting, is never counted against an organisation.
 - Travel time uses a fixed average speed and straight-line distance, not live road routing.
 - One donation goes to one recipient; splitting a large donation across several organisations is future work.
+
+
+## Supervised ML ranking (optional sidecar)
+
+The PHP application still applies all hard safety and eligibility filters first. When `COMMUNITYPLATE_ML_URL` points to a running local Python service with a trained model, the service predicts the probability of successful completion for each eligible recipient. The predicted probability becomes the primary ranking score; the original deterministic score is retained as the safe fallback and as a tie-breaker.
+
+- Python service: `ml/app.py` (FastAPI)
+- Training: `ml/train.py` (scikit-learn Random Forest classifier)
+- Historical data export: `ml/export_training_data.php`
+- Features: the five stored factor snapshots — distance, timeliness, capacity, food compatibility and historical reliability.
+- Positive label: an accepted match whose donation reached `completed`.
+- Negative label: a withdrawn match, or an accepted match whose donation reached `expired`.
+- Suggested or merely declined matches are not labelled as failures.
+- The training script requires at least 40 labelled rows and both outcome classes. It reports accuracy, precision, recall and ROC AUC on a held-out split.
+
+The current database stores factor snapshots in `matches.score_breakdown`; the training export uses those snapshots rather than reconstructing historical profile values. This first model therefore learns from the historical factor/outcome relationship. It is not a food-safety classifier and cannot override dietary, allergen, verification, capacity, pickup-radius or deadline filters.
+
+To activate it, follow `ml/README.md`. If the Python service is absent, the model is not trained, or the request fails, PHP continues using the existing explainable weighted ranking. Do not present illustrative probabilities as measured performance.

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CommunityPlate · ML Matching Demo</title>
+<style>
+:root{font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;color:#173b32;background:#f5f8f5}
+*{box-sizing:border-box}body{margin:0}.wrap{max-width:1080px;margin:auto;padding:28px 18px}
+header{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
+.brand{font-weight:800;font-size:20px}.tag{font-size:12px;border-radius:30px;padding:7px 11px;background:#fff1cc;color:#765100;font-weight:700}
+h1{font-size:clamp(27px,5vw,42px);margin:38px 0 8px;letter-spacing:-1.3px}.muted{color:#61736c;line-height:1.6}
+.grid{display:grid;grid-template-columns:330px 1fr;gap:18px;margin-top:24px}
+.panel{background:white;border:1px solid #e2ebe5;border-radius:18px;padding:20px;box-shadow:0 5px 22px #173b3208}
+label{display:block;font-size:13px;font-weight:700;margin:14px 0 6px}input,select{width:100%;padding:11px;border:1px solid #d7e2db;border-radius:10px;font:inherit;background:white;color:#173b32}
+button{margin-top:18px;border:0;border-radius:10px;padding:12px 16px;background:#176b50;color:white;font-weight:700;cursor:pointer;width:100%}
+.result{border-bottom:1px solid #edf1ee;padding:14px 0}.result:last-child{border:0}.bar{height:8px;background:#e7eee9;border-radius:9px;overflow:hidden;margin-top:8px}.bar span{display:block;height:100%;background:#24966c}
+.score{font-weight:800;color:#176b50}.note{font-size:12px;color:#7a6a37;background:#fff8e6;padding:12px;border-radius:10px;margin-top:14px;line-height:1.5}
+.status{font-size:13px;margin-top:12px;color:#61736c}
+@media(max-width:760px){.grid{grid-template-columns:1fr}}
+</style></head>
+<body><main class="wrap">
+<header><div class="brand">♻ CommunityPlate</div><span class="tag">SYNTHETIC DATA DEMO</span></header>
+<h1>Intelligent donation matching</h1>
+<p class="muted">Explore how the ML matching service ranks eligible recipient organisations using distance, pickup timeliness, capacity, compatibility and reliability. This demonstration does not read or write your application database.</p>
+<div class="grid">
+<section class="panel"><h2>Donation scenario</h2>
+<label for="qty">Donation quantity (meals)</label><input id="qty" type="number" min="1" value="80">
+<label for="hours">Hours until pickup deadline</label><input id="hours" type="number" min="0.5" step="0.5" value="4">
+<label for="diet">Food compatibility</label><select id="diet"><option value="1">Compatible</option><option value=".6">No preference</option><option value=".3">Low compatibility</option></select>
+<label for="count">Number of demo NGOs</label><select id="count"><option>5</option><option selected>8</option><option>12</option></select>
+<button id="run">Run ML matching demo</button>
+<div id="status" class="status">Ready. Predictions require the ML service to be running.</div>
+<div class="note"><strong>Academic integrity:</strong> this page uses generated demonstration scenarios. Its predictions and training metrics are not evidence of real-world performance.</div>
+</section>
+<section class="panel"><h2>Recommended organisations</h2><p class="muted" id="intro">Run a scenario to view ranked candidates and their predicted completion probabilities.</p><div id="results"></div></section>
+</div></main>
+<script>
+const $=id=>document.getElementById(id);
+function candidate(id,qty,hours,diet){
+ const distance=+(0.5+Math.random()*11).toFixed(1), capacity=Math.round(25+Math.random()*180);
+ const distanceScore=Math.max(0,1-distance/15);
+ const travelHours=distance/20, timeliness=Math.max(0,Math.min(1,(hours-travelHours)/hours));
+ const capacityScore=Math.min(1,capacity/qty);
+ return {recipient_id:id,factors:{
+  distance:{value:distanceScore},timeliness:{value:timeliness},
+  capacity:{value:capacityScore},compatibility:{value:diet},
+  reliability:{value:+(0.45+Math.random()*.5).toFixed(3)}
+ },display:{distance,capacity}};
+}
+$('run').addEventListener('click',async()=>{
+ const qty=Math.max(1,Number($('qty').value)||1),hours=Math.max(.5,Number($('hours').value)||.5),diet=Number($('diet').value),n=Number($('count').value);
+ const candidates=Array.from({length:n},(_,i)=>candidate(i+1,qty,hours,diet));
+ $('status').textContent='Requesting predictions from the CommunityPlate ML service…';
+ $('results').innerHTML='';
+ try{
+  const response=await fetch('/ml-demo/predict',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({candidates})});
+  const body=await response.json();
+  if(!response.ok)throw new Error(body.error||body.detail||'ML service is unavailable');
+  const rows=(body.predictions||[]).map(p=>({...p,meta:candidates.find(c=>c.recipient_id===p.recipient_id)})).sort((a,b)=>b.probability-a.probability);
+  $('intro').textContent='Ranked by predicted completion probability. All candidates are synthetic.';
+  $('results').innerHTML=rows.map((r,i)=>{const pct=Math.round(r.probability*100);return '<div class="result"><div><strong>#'+(i+1)+' · Demo NGO '+r.recipient_id+'</strong><span class="score" style="float:right">'+pct+'%</span></div><div class="muted">'+r.meta.display.distance+' km away · capacity '+r.meta.display.capacity+' meals</div><div class="bar"><span style="width:'+pct+'%"></span></div></div>'}).join('');
+  $('status').textContent='Model '+(body.model_version||'loaded')+' · '+(body.training_rows||'')+' synthetic training rows';
+ }catch(e){$('status').textContent='ML prediction unavailable: '+e.message+'. Start the configured ML service, then try again.';}
+});
+</script></body></html>

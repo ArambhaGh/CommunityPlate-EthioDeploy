@@ -84,6 +84,7 @@ class MatchingService
         }
 
         $result = $this->engine()->rank($donation, $this->toEngineRecipients($eligibleRows), $now);
+        $result = $this->applyMlRanking($result);
         if ($declined) {
             $result['excluded'] = array_merge($result['excluded'], $declined);
             usort($result['excluded'], function ($a, $b) { return $a['recipient_id'] <=> $b['recipient_id']; });
@@ -138,7 +139,14 @@ class MatchingService
             foreach ($ranked as $r) {
                 $insert->execute([
                     $donationId, $r['recipient_id'], $r['rank'], $r['score'], round($r['distance_km'], 2),
-                    json_encode(['factors' => $r['factors'], 'reasons' => $r['reasons'], 'travel_minutes' => $r['travel_minutes']]),
+                    json_encode([
+                        'factors' => $r['factors'],
+                        'reasons' => $r['reasons'],
+                        'travel_minutes' => $r['travel_minutes'],
+                        'scoring_method' => $r['scoring_method'] ?? 'heuristic_fallback',
+                        'ml_probability' => $r['ml_probability'] ?? null,
+                        'model_version' => $r['model_version'] ?? null,
+                    ]),
                 ]);
             }
             $this->conn->commit();
@@ -146,6 +154,99 @@ class MatchingService
             $this->conn->rollBack();
             throw $e;
         }
+    }
+
+    /**
+     * When a trained local ML model is configured, use its completion probability as the
+     * primary ranking score. Existing hard eligibility filters run first and remain authoritative.
+     * Any unavailable model/service leaves the tested deterministic ranking untouched.
+     */
+    private function applyMlRanking(array $result)
+    {
+        if (empty($result['ranked']) || !function_exists('curl_init')) {
+            return $result;
+        }
+        $url = getenv('COMMUNITYPLATE_ML_URL');
+        if (!$url) {
+            $url = $_SERVER['COMMUNITYPLATE_ML_URL'] ?? ($_ENV['COMMUNITYPLATE_ML_URL'] ?? null);
+        }
+        if (!$url) {
+            return $result;
+        }
+
+        $candidates = [];
+        foreach ($result['ranked'] as $row) {
+            $candidates[] = [
+                'recipient_id' => (int)$row['recipient_id'],
+                'factors' => $row['factors'],
+            ];
+        }
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+            CURLOPT_POSTFIELDS => json_encode(['candidates' => $candidates]),
+            CURLOPT_CONNECTTIMEOUT => 1,
+            CURLOPT_TIMEOUT => 2,
+        ]);
+        $body = curl_exec($ch);
+        $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        if ($body === false || $status !== 200) {
+            return $result;
+        }
+        $payload = json_decode($body, true);
+        if (!is_array($payload) || empty($payload['predictions']) || empty($payload['model_version'])) {
+            return $result;
+        }
+
+        $probabilities = [];
+        foreach ($payload['predictions'] as $prediction) {
+            if (isset($prediction['recipient_id'], $prediction['probability'])
+                && is_numeric($prediction['probability'])) {
+                $probabilities[(int)$prediction['recipient_id']] = max(0, min(1, (float)$prediction['probability']));
+            }
+        }
+        // Never mix model probabilities and legacy heuristic scores in one ranking.
+        if (count($probabilities) !== count($result['ranked'])) {
+            return $result;
+        }
+
+        foreach ($result['ranked'] as &$row) {
+            $id = (int)$row['recipient_id'];
+            if (!array_key_exists($id, $probabilities)) {
+                continue;
+            }
+            $probability = $probabilities[$id];
+            $row['ml_probability'] = round($probability, 4);
+            $row['score'] = round($probability * 100, 2);
+            $row['score_raw'] = $probability * 100;
+            $row['scoring_method'] = 'machine_learning';
+            $row['model_version'] = $payload['model_version'];
+            $row['reasons'][] = sprintf('ML model estimates a %.1f%% chance of successful completion', $probability * 100);
+        }
+        unset($row);
+
+        // Keep the legacy score only as a deterministic tie-break when probabilities are equal.
+        usort($result['ranked'], function ($a, $b) {
+            if (round($a['score'], 4) !== round($b['score'], 4)) {
+                return $a['score'] > $b['score'] ? -1 : 1;
+            }
+            if (round($a['distance_km'], 3) !== round($b['distance_km'], 3)) {
+                return $a['distance_km'] < $b['distance_km'] ? -1 : 1;
+            }
+            return $a['recipient_id'] <=> $b['recipient_id'];
+        });
+        foreach ($result['ranked'] as $index => &$row) {
+            $row['rank'] = $index + 1;
+            unset($row['score_raw']);
+        }
+        unset($row);
+        $result['scoring_method'] = 'machine_learning';
+        $result['model_version'] = $payload['model_version'];
+        $result['training_rows'] = (int)($payload['training_rows'] ?? 0);
+        return $result;
     }
 
     // ------------------------------------------------------------------ loading and mapping
@@ -266,6 +367,7 @@ class MatchingService
             }
             $donation = self::toEngineDonation($row);
             $ranking = $engine->rank($donation, [$me], $now);
+            $ranking = $this->applyMlRanking($ranking);
             if (!$ranking['ranked']) {
                 continue;
             }
