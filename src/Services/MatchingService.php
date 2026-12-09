@@ -168,6 +168,9 @@ class MatchingService
         }
         $url = getenv('COMMUNITYPLATE_ML_URL');
         if (!$url) {
+            $url = $_SERVER['COMMUNITYPLATE_ML_URL'] ?? ($_ENV['COMMUNITYPLATE_ML_URL'] ?? null);
+        }
+        if (!$url) {
             return $result;
         }
 
@@ -205,7 +208,8 @@ class MatchingService
                 $probabilities[(int)$prediction['recipient_id']] = max(0, min(1, (float)$prediction['probability']));
             }
         }
-        if (!$probabilities) {
+        // Never mix model probabilities and legacy heuristic scores in one ranking.
+        if (count($probabilities) !== count($result['ranked'])) {
             return $result;
         }
 
