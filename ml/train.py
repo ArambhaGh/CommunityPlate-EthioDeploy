@@ -10,7 +10,7 @@ from pathlib import Path
 
 import joblib
 import pandas as pd
-from sklearn.ensemble import RandomForestClassifier, HistGradientBoostingClassifier
+from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.metrics import accuracy_score, precision_score, recall_score, roc_auc_score
 from sklearn.model_selection import train_test_split
@@ -34,14 +34,16 @@ def main():
     data = data[required].dropna(subset=["label"])
     data["label"] = data["label"].astype(int)
     data = data[data["label"].isin([0, 1])]
-    if len(data) < args.min_rows or data["label"].nunique() < 2:
+    class_counts = data["label"].value_counts()
+    if len(data) < args.min_rows or data["label"].nunique() < 2 or class_counts.min() < 5:
         raise SystemExit(
-            f"Not enough labelled history: {len(data)} rows; need at least "
-            f"{args.min_rows} and both outcome classes. Keep the rule-based fallback active."
+            f"Not enough labelled history: {len(data)} rows and class counts "
+            f"{class_counts.to_dict()}; need at least {args.min_rows} rows and "
+            "at least 5 examples of each outcome. Keep the rule-based fallback active."
         )
 
     X, y = data[FEATURES], data["label"]
-    stratify = y if y.value_counts().min() >= 2 else None
+    stratify = y
     X_train, X_test, y_train, y_test = train_test_split(
         X, y, test_size=0.2, random_state=42, stratify=stratify
     )
