@@ -16,9 +16,9 @@
 | Security audit and fixes | Done (section 3) | |
 | Code structure | **Partial**: services, includes, migrations, tests added; page scripts remain page controllers (no models/controllers/views split, to avoid risky restructuring, as the brief allowed) | |
 | Frontend: modern, responsive, accessible | **Partial**: new pages use a shared accessible layout; the original pages keep their old duplicated header/footer and limited responsiveness | `includes/layout.php`, `css/style.css` |
-| API endpoints (`/api/...`) | **Not built.** Pages are server-rendered and every action already has a validated, CSRF-protected handler; a JSON API would be a thin layer over `DonationWorkflow` and `MatchingService` | future scope |
+| API endpoints | Built: token-authenticated JSON API used by the React website and companion app | `api/v1/index.php` |
 | Testing strategy and edge cases | Done: 937 automated checks, every edge case in the brief covered | `tests/` |
-| Do not over-engineer | Respected: no framework, no external services, no ML | |
+| Learned ranking | Optional regularized logistic regression learns from recorded match outcomes; rule-based safety filters and ranking remain the fallback | `OutcomeRankingModel`, admin dashboard |
 | Volunteers, pickups by volunteers | Not built (pickups are scheduled by the organisation) | future scope |
 
 ## 2. Computer science concepts demonstrated (and where to point at them)
@@ -61,7 +61,7 @@ Added: `src/`, `includes/`, `migrations/`, `recipient/`, `tests/`, `docs/`, and 
 Retired: `setup_database.php` (it was written for PostgreSQL, failed on MariaDB and dropped every table); replaced by the migration runner.
 
 ## 5. Known limitations
-- Weights are reasoned defaults, not learned; there is no historical data to train on, so machine learning is deliberately not used.
+- Baseline weights are reasoned defaults. The optional learned model needs enough labeled outcomes and should be refreshed as data accumulates.
 - Capacity is in meals; kilograms, litres and items are never converted (any factor would be invented), so capacity is neutral for them.
 - Allergen flags are what the donor ticked; an unticked box means "does not contain".
 - A donation goes to one organisation; an acceptance has no timeout (an organisation that goes silent holds the donation until it withdraws or the food expires, which counts against its reliability).
@@ -70,11 +70,11 @@ Retired: `setup_database.php` (it was written for PostgreSQL, failed on MariaDB 
 - Verified in a development sandbox, not on XAMPP, and not viewed in a browser.
 
 ## 6. Future scope
-JSON API over the existing services (`GET /api/donations/{id}/matches`, `POST /api/donations/{id}/accept`, `GET /api/analytics`); splitting large donations across organisations;
+Splitting large donations across organisations;
 acceptance timeouts with automatic re-offer; volunteer dispatch; email/SMS notifications; road-network routing; learning the weights from real match outcomes once several hundred exist; one shared layout and mobile polish for the original pages.
 
 ## 7. Likely viva questions
-**Why not machine learning?** There is no labelled history. A model trained on invented data would be fake. The weighted score is transparent, and `matching_config` plus the sensitivity script let the weights be tuned and measured; ML becomes reasonable after a few hundred real completed matches.
+**How is machine learning used?** A regularized logistic regression learns from recorded completed, declined and withdrawn match outcomes after minimum data thresholds are met. It only reorders candidates that pass the deterministic safety filters. Before then the explainable score stays active; no invented training examples are used.
 
 **How did you choose the weights?** By reasoning about what matters for perishable food (nearness and time first, then whether the organisation can take it all, then preferences and track record), then measuring: removing distance or category fit changes the top recommendation about half the time, timeliness and capacity matter least on the test data. They are defaults to be tuned, not truth.
 
@@ -96,4 +96,4 @@ acceptance timeouts with automatic re-offer; volunteer dispatch; email/SMS notif
 
 **What did testing find?** Real bugs in my own code, including the closing-tag mistake that printed source code into pages, suggestions not reopening after a withdrawal, and recurring donations that duplicated on every refresh in the original code. I also deliberately broke the engine, state machine and SQL to confirm the tests fail when they should.
 
-**What would you do next?** The JSON API, acceptance timeouts, splitting donations, and learning weights from outcomes.
+**What would you do next?** Collect more labeled outcomes, evaluate the learned ranker over time, add acceptance timeouts, and support splitting donations.

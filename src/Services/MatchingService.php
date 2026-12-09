@@ -2,6 +2,7 @@
 require_once __DIR__ . '/MatchingEngine.php';
 require_once __DIR__ . '/DistanceCalculator.php';
 require_once __DIR__ . '/DonationFinder.php';
+require_once __DIR__ . '/OutcomeRankingModel.php';
 require_once __DIR__ . '/../../config/helpers.php';
 
 /**
@@ -88,6 +89,9 @@ class MatchingService
             $result['excluded'] = array_merge($result['excluded'], $declined);
             usort($result['excluded'], function ($a, $b) { return $a['recipient_id'] <=> $b['recipient_id']; });
         }
+        $learned = (new OutcomeRankingModel($this->conn))->reorder($result['ranked']);
+        $result['ranked'] = $learned['ranked'];
+        $result['model_active'] = $learned['active'];
         $result['donation_row'] = $row;
         return $result;
     }
@@ -136,9 +140,11 @@ class MatchingService
                     score_breakdown = IF(status = 'suggested', VALUES(score_breakdown), score_breakdown)"
             );
             foreach ($ranked as $r) {
+                $breakdown = ['factors' => $r['factors'], 'reasons' => $r['reasons'], 'travel_minutes' => $r['travel_minutes']];
+                if (isset($r['ml_probability'])) $breakdown['ml_probability'] = $r['ml_probability'];
                 $insert->execute([
                     $donationId, $r['recipient_id'], $r['rank'], $r['score'], round($r['distance_km'], 2),
-                    json_encode(['factors' => $r['factors'], 'reasons' => $r['reasons'], 'travel_minutes' => $r['travel_minutes']]),
+                    json_encode($breakdown),
                 ]);
             }
             $this->conn->commit();

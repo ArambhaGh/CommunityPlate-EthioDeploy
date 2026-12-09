@@ -102,8 +102,16 @@ What this shows, honestly: the ranking is driven mainly by **distance** and by *
 it only takes three values (0.3 / 0.6 / 1.0), so it makes big jumps between organisations that do or do not state a preference. Timeliness and capacity matter least on this data.
 These weights are reasoned defaults, not learned values; if category preference should matter less, lower `w_compatibility` in `matching_config` and re-run the script.
 
+## Optional learned ranking layer
+
+The website includes an admin **Matching model** panel. It fits a regularized logistic-regression ranker from saved feature snapshots and recorded outcomes. Completed matches are positive examples; recipients who declined or withdrew are negative examples. Safety and eligibility rules still run first, and the learned model only reorders eligible matches. Before enough records exist, the baseline score remains in control.
+
+Training requires at least 20 labeled examples, including at least 5 completed and 5 declined or withdrawn matches. Admins can inspect data counts, train or refresh the model, and see learned coefficients. Coefficients are saved in `matching_config`; training also refreshes currently available recommendations. Decline actions now save the same five factor snapshots used by the ranker. Demo seeder records are not treated as real training examples.
+
+For a classroom demonstration, log in as admin and open **Dashboard → Matching model**. The panel explains the fallback while data is sparse. Record outcomes using donor and recipient accounts, then train once the threshold is met. The panel will show learned coefficients, and recipient recommendations will show estimated completion probabilities.
+
 ## Limitations (say these before an examiner does)
-- Weights are heuristic. There is no historical data to learn them from, so machine learning is deliberately not used. It becomes worthwhile only after hundreds of real completed matches, with "accepted and completed" as the label.
+- Baseline weights are heuristic. The learned layer stays in fallback until enough labeled history exists; predictions should be treated cautiously with a small dataset and refreshed as more outcomes arrive.
 - Capacity is in meals. Donations measured in kg, items or litres are not converted (any conversion factor would be invented), so for them capacity is neutral. The donation form encourages entering meals.
 - Allergen flags are what the donor ticked. An unticked box is treated as "does not contain", so donors must tick honestly; the form asks explicitly.
 - Reliability combines the workflow's real outcomes (completed donations versus withdrawals and uncollected expiries) with the original `reservations` table, if it holds any history. A donor cancelling, or declining before accepting, is never counted against an organisation.
