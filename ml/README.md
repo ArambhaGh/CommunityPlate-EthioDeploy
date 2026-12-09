@@ -24,6 +24,36 @@ python train.py --input data/training_matches.csv --output artifacts/match_model
 
 Training intentionally refuses to create a model until it has at least 40 labelled rows and both outcome classes. This avoids pretending that synthetic data is a trained model. The export labels only accepted-and-completed as positive and accepted-and-expired / withdrawn as negative; suggested or merely declined matches are not treated as failed collections.
 
+## Website-integrated synthetic demo (no database required)
+
+The current CommunityPlate PHP website exposes a database-free demonstration at
+`/ml-demo`. It generates temporary NGO candidate scenarios in the browser and
+sends them through the PHP same-origin proxy to the ML prediction service. It
+does not read from or write to the application database.
+
+From the repository root:
+
+```bash
+cd ml
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python generate_demo_data.py --rows 1200 --output data/synthetic_demo_matches.csv
+python train.py --input data/synthetic_demo_matches.csv --output artifacts/match_model.joblib
+uvicorn app:app --host 127.0.0.1 --port 8001
+```
+
+Configure the PHP runtime with
+`COMMUNITYPLATE_ML_URL=http://127.0.0.1:8001/predict`, then open
+`https://your-communityplate-site.example/ml-demo` (or your local site URL).
+
+The synthetic generator creates simulated labels from an explicitly documented
+probability rule. The resulting model is a demonstration of the ML pipeline,
+not a model validated on real food redistribution outcomes. Do not report
+synthetic metrics as real-world accuracy. Production matching continues to use
+the existing database-backed workflow and deterministic fallback when the
+optional ML service is unavailable.
+
 ## Run the API
 
 ```bash
