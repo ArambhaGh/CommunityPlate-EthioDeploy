@@ -1,0 +1,37 @@
+# CommunityPlate ML matching service
+
+This is an optional Python sidecar for supervised prediction of successful donation completion. PHP remains responsible for eligibility/safety filters and database writes.
+
+## Setup
+
+```bash
+cd ml
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+## Export and train
+
+From the project root, with the application database configured:
+
+```bash
+mkdir -p ml/data ml/artifacts
+php ml/export_training_data.php > ml/data/training_matches.csv
+cd ml
+python train.py --input data/training_matches.csv --output artifacts/match_model.joblib
+```
+
+Training intentionally refuses to create a model until it has at least 40 labelled rows and both outcome classes. This avoids pretending that synthetic data is a trained model. The export labels only accepted-and-completed as positive and accepted-and-expired / withdrawn as negative; suggested or merely declined matches are not treated as failed collections.
+
+## Run the API
+
+```bash
+uvicorn app:app --host 127.0.0.1 --port 8001
+```
+
+Set `COMMUNITYPLATE_ML_URL=http://127.0.0.1:8001/predict` in the PHP runtime environment. The service binds to localhost by default and should not be exposed publicly. If no trained model is available or the service is unavailable, PHP safely retains its existing explainable ranking.
+
+## Important data caveat
+
+The current matches table stores the five factor values in `score_breakdown`, so this first version trains on those recorded factor snapshots and actual outcomes. It does not invent labels. The model predicts completion probability from the historical matching factors; it is not a food-quality, safety, or expiry classifier. Hard dietary, allergen, verification, capacity, radius and deadline checks remain in PHP and cannot be overridden by ML.
