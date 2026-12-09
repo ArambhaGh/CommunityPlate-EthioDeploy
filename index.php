@@ -1,4 +1,57 @@
 <?php
+// Database-free ML demonstration page and prediction proxy. Uses synthetic candidates only.
+$requestPath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
+$requestMethod = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+if ($requestMethod === 'GET' && $requestPath === '/ml-demo') {
+    header('Content-Type: text/html; charset=utf-8');
+    readfile(__DIR__ . '/public/ml-demo.html');
+    exit;
+}
+if ($requestMethod === 'POST' && $requestPath === '/ml-demo/predict') {
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    $mlUrl = getenv('COMMUNITYPLATE_ML_URL');
+    if (!$mlUrl || !filter_var($mlUrl, FILTER_VALIDATE_URL) || !in_array(parse_url($mlUrl, PHP_URL_SCHEME), ['http', 'https'], true)) {
+        http_response_code(503);
+        echo json_encode(['error' => 'ML service is not configured.']);
+        exit;
+    }
+    $raw = file_get_contents('php://input');
+    if ($raw === false || strlen($raw) > 32768) {
+        http_response_code(413);
+        echo json_encode(['error' => 'Request is too large.']);
+        exit;
+    }
+    $payload = json_decode($raw, true);
+    if (!is_array($payload) || !isset($payload['candidates']) || !is_array($payload['candidates']) || count($payload['candidates']) > 25) {
+        http_response_code(422);
+        echo json_encode(['error' => 'Provide between 1 and 25 demo candidates.']);
+        exit;
+    }
+    $body = json_encode(['candidates' => $payload['candidates']]);
+    if (function_exists('curl_init')) {
+        $ch = curl_init($mlUrl);
+        curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => $body, CURLOPT_HTTPHEADER => ['Content-Type: application/json'], CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 2, CURLOPT_TIMEOUT => 5]);
+        $response = curl_exec($ch);
+        $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+    } else {
+        $context = stream_context_create(['http' => ['method' => 'POST', 'header' => "Content-Type: application/json\r\n", 'content' => $body, 'timeout' => 5, 'ignore_errors' => true]]);
+        $response = @file_get_contents($mlUrl, false, $context);
+        $status = 0;
+        foreach (($http_response_header ?? []) as $header) {
+            if (preg_match('/^HTTP\/\S+\s+(\d+)/', $header, $match)) $status = (int) $match[1];
+        }
+    }
+    if ($response === false || $response === null || $status < 200 || $status >= 300) {
+        http_response_code(503);
+        echo json_encode(['error' => 'ML service is unavailable or has no trained model.']);
+        exit;
+    }
+    http_response_code(200);
+    echo $response;
+    exit;
+}
 // Serve the production React client at the site root without requiring the database.
 $requestPath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && $requestPath === '/') {
