@@ -51,6 +51,25 @@ function api_current_user(PDO $db) {
     $token = api_bearer(); if (!$token) return null;
     $q = $db->prepare('SELECT owner_type, owner_id, id FROM api_tokens WHERE token_hash = ? AND expires_at > NOW() LIMIT 1');
     $q->execute(array(hash('sha256', $token))); $row = $q->fetch(); if (!$row) return null;
+    // Tokens must stop working as soon as an account is disabled or removed.
+    // Keep identifiers selected from this fixed role map; never interpolate a client value.
+    $accountQueries = array(
+        'donor' => array('SELECT 1 FROM donors WHERE id = ?', false),
+        'recipient' => array('SELECT is_active FROM recipients WHERE id = ?', true),
+        'admin' => array('SELECT 1 FROM admins WHERE id = ?', false),
+    );
+    if (!isset($accountQueries[$row['owner_type']])) {
+        $db->prepare('DELETE FROM api_tokens WHERE id = ?')->execute(array($row['id']));
+        return null;
+    }
+    list($accountSql, $mustBeActive) = $accountQueries[$row['owner_type']];
+    $account = $db->prepare($accountSql);
+    $account->execute(array((int)$row['owner_id']));
+    $accountState = $account->fetchColumn();
+    if ($accountState === false || ($mustBeActive && (int)$accountState !== 1)) {
+        $db->prepare('DELETE FROM api_tokens WHERE id = ?')->execute(array($row['id']));
+        return null;
+    }
     $db->prepare('UPDATE api_tokens SET last_used_at = NOW() WHERE id = ?')->execute(array($row['id']));
     return array('role' => $row['owner_type'], 'id' => (int)$row['owner_id'], 'token_id' => (int)$row['id']);
 }
@@ -68,7 +87,19 @@ function api_has_column(PDO $db, $table, $column) {
     $q->execute(array($table, $column));
     return (int)$q->fetchColumn() > 0;
 }
-function api_donation_row($r) {
+function api_donation_row($r, $locationMode = 'exact') {
+    $latitude = isset($r['latitude']) && $r['latitude'] !== null ? (float)$r['latitude'] : null;
+    $longitude = isset($r['longitude']) && $r['longitude'] !== null ? (float)$r['longitude'] : null;
+    if ($locationMode === 'hidden') {
+        $latitude = null;
+        $longitude = null;
+    } elseif ($locationMode === 'approximate') {
+        // Public and pre-acceptance views only need neighbourhood-level precision.
+        // Rounding to two decimals is roughly 1 km at the equator and avoids returning
+        // the exact coordinates supplied by the donor.
+        $latitude = $latitude === null ? null : round($latitude, 2);
+        $longitude = $longitude === null ? null : round($longitude, 2);
+    }
     return array('id'=>(int)$r['id'], 'title'=>$r['description'], 'description'=>$r['description'], 'donor'=>$r['business_name'],
         'address'=>isset($r['public_address']) ? $r['public_address'] : 'Location shared after acceptance',
         'category'=>!empty($r['category_name']) ? $r['category_name'] : 'Food',
@@ -77,7 +108,7 @@ function api_donation_row($r) {
         'storage'=>isset($r['storage_condition']) ? $r['storage_condition'] : 'not_specified', 'pickup_start'=>$r['pickup_start_time'],
         'pickup_end'=>$r['pickup_end_time'], 'expires_at'=>isset($r['expires_at']) ? $r['expires_at'] : null,
         'status'=>isset($r['lifecycle_status']) ? $r['lifecycle_status'] : $r['status'],
-        'latitude'=>isset($r['latitude']) && $r['latitude'] !== null ? (float)$r['latitude'] : null, 'longitude'=>isset($r['longitude']) && $r['longitude'] !== null ? (float)$r['longitude'] : null);
+        'latitude'=>$latitude, 'longitude'=>$longitude);
 }
 function api_fetch_donation(PDO $db, $id) {
     $hasCategory = api_has_table($db, 'food_categories') && api_has_column($db, 'donations', 'food_category_id');
@@ -266,7 +297,7 @@ try {
         $data=array();
         foreach($rows as $r){
             $r['public_address']='Location shared after acceptance';
-            $data[]=api_donation_row($r);
+            $data[]=api_donation_row($r, 'approximate');
         }
         api_respond(array('data'=>$data),200);
     }
@@ -284,7 +315,7 @@ try {
         $u=api_require_user($db,'donor');$q=$db->prepare('SELECT dn.*,d.business_name,d.address AS donor_address,d.latitude,d.longitude,fc.name AS category_name FROM donations dn JOIN donors d ON d.id=dn.donor_id LEFT JOIN food_categories fc ON fc.id=dn.food_category_id WHERE dn.donor_id=? ORDER BY dn.created_at DESC LIMIT 200');$q->execute(array($u['id']));$rows=$q->fetchAll();$data=array();foreach($rows as $r){$r['public_address']=$r['donor_address'];$data[]=api_donation_row($r);}api_respond(array('data'=>$data),200);
     }
     if ($method==='GET' && $path==='/recipient/matches') {
-        $u=api_require_user($db,'recipient');$q=$db->prepare("SELECT dn.*,d.business_name,d.latitude,d.longitude,fc.name AS category_name,m.score,m.distance_km,m.score_breakdown,m.rank_position FROM matches m JOIN donations dn ON dn.id=m.donation_id JOIN donors d ON d.id=dn.donor_id LEFT JOIN food_categories fc ON fc.id=dn.food_category_id WHERE m.recipient_id=? AND m.status='suggested' AND dn.lifecycle_status IN ('pending','matched') AND dn.pickup_end_time>NOW() ORDER BY m.rank_position ASC,m.score DESC LIMIT 100");$q->execute(array($u['id']));$rows=$q->fetchAll();$data=array();foreach($rows as $r){$r['public_address']='Location shared after acceptance';$v=api_donation_row($r);$v['score']=(float)$r['score'];$v['distance_km']=(float)$r['distance_km'];$v['score_breakdown']=json_decode($r['score_breakdown']? $r['score_breakdown']:'{}',true);$data[]=$v;}api_respond(array('data'=>$data),200);
+        $u=api_require_user($db,'recipient');$q=$db->prepare("SELECT dn.*,d.business_name,d.latitude,d.longitude,fc.name AS category_name,m.score,m.distance_km,m.score_breakdown,m.rank_position FROM matches m JOIN donations dn ON dn.id=m.donation_id JOIN donors d ON d.id=dn.donor_id LEFT JOIN food_categories fc ON fc.id=dn.food_category_id WHERE m.recipient_id=? AND m.status='suggested' AND dn.lifecycle_status IN ('pending','matched') AND dn.pickup_end_time>NOW() ORDER BY m.rank_position ASC,m.score DESC LIMIT 100");$q->execute(array($u['id']));$rows=$q->fetchAll();$data=array();foreach($rows as $r){$r['public_address']='Location shared after acceptance';$v=api_donation_row($r, 'approximate');$v['score']=(float)$r['score'];$v['distance_km']=round((float)$r['distance_km']);$v['score_breakdown']=json_decode($r['score_breakdown']? $r['score_breakdown']:'{}',true);if(isset($v['score_breakdown']['reasons'])&&is_array($v['score_breakdown']['reasons'])){$v['score_breakdown']['reasons']=array_values(array_filter($v['score_breakdown']['reasons'],function($reason){return strpos($reason,' km away (about ')===false;}));}if(isset($v['score_breakdown']['factors']['distance']['value'])){$v['score_breakdown']['factors']['distance']['value']=round((float)$v['score_breakdown']['factors']['distance']['value'],1);$v['score_breakdown']['factors']['distance']['points']=round((float)$v['score_breakdown']['factors']['distance']['points'],1);}$v['ml_probability']=isset($v['score_breakdown']['ml_probability'])?(float)$v['score_breakdown']['ml_probability']:null;$data[]=$v;}api_respond(array('data'=>$data),200);
     }
     if ($method==='GET' && $path==='/recipient/assignments') {
         $u=api_require_user($db,'recipient');
@@ -340,8 +371,27 @@ try {
             $id=(int)$db->lastInsertId();DonationWorkflow::recordCreated($db,$id,'donor',$u['id']);$db->commit();api_respond(array('ok'=>true,'id'=>$id,'status'=>'created'),201);
         }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
     }
-    if (preg_match('#^/donations/(\d+)$#',$path,$m) && $method==='GET') { $u=api_require_user($db);$d=api_require_donation($db,(int)$m[1],$u);$shareLocation=$u['role']==='admin'||($u['role']==='donor'&&(int)$d['donor_id']===(int)$u['id']);if($u['role']==='recipient'){$q=$db->prepare("SELECT 1 FROM matches WHERE donation_id=? AND recipient_id=? AND status='accepted' LIMIT 1");$q->execute(array((int)$m[1],$u['id']));$shareLocation=(bool)$q->fetchColumn();}$d['public_address']=$shareLocation?$d['donor_address']:'Location shared after acceptance';$out=api_donation_row($d);$out['pickup_instructions']=$shareLocation?$d['pickup_instructions']:null;$out['donor_address']=$shareLocation?$d['donor_address']:null;$out['latitude']=$shareLocation?$d['latitude']:null;$out['longitude']=$shareLocation?$d['longitude']:null;$extra=array();if($u['role']==='admin'){$q=$db->prepare("SELECT m.*,r.organization_name,r.display_name FROM matches m JOIN recipients r ON r.id=m.recipient_id WHERE m.donation_id=? ORDER BY m.rank_position ASC,m.score DESC");$q->execute(array((int)$m[1]));$extra=$q->fetchAll();foreach($extra as &$x){$x['score']=(float)$x['score'];$x['score_breakdown']=json_decode($x['score_breakdown']?$x['score_breakdown']:'{}',true);}unset($x);}api_respond(array('donation'=>$out,'history'=>(new DonationWorkflow($db))->history((int)$m[1]),'matches'=>$extra),200); }
+    if (preg_match('#^/donations/(\d+)$#',$path,$m) && $method==='GET') { $u=api_require_user($db);$d=api_require_donation($db,(int)$m[1],$u);$shareLocation=$u['role']==='admin'||($u['role']==='donor'&&(int)$d['donor_id']===(int)$u['id']);if($u['role']==='recipient'){$q=$db->prepare("SELECT 1 FROM matches WHERE donation_id=? AND recipient_id=? AND status='accepted' LIMIT 1");$q->execute(array((int)$m[1],$u['id']));$shareLocation=(bool)$q->fetchColumn();}$d['public_address']=$shareLocation?$d['donor_address']:'Location shared after acceptance';$out=api_donation_row($d, $shareLocation ? 'exact' : 'hidden');$out['pickup_instructions']=$shareLocation?$d['pickup_instructions']:null;$out['donor_address']=$shareLocation?$d['donor_address']:null;$out['latitude']=$shareLocation?$d['latitude']:null;$out['longitude']=$shareLocation?$d['longitude']:null;$extra=array();if($u['role']==='admin'){$q=$db->prepare("SELECT m.*,r.organization_name,r.display_name FROM matches m JOIN recipients r ON r.id=m.recipient_id WHERE m.donation_id=? ORDER BY m.rank_position ASC,m.score DESC");$q->execute(array((int)$m[1]));$extra=$q->fetchAll();foreach($extra as &$x){$x['score']=(float)$x['score'];$x['score_breakdown']=json_decode($x['score_breakdown']?$x['score_breakdown']:'{}',true);}unset($x);}api_respond(array('donation'=>$out,'history'=>(new DonationWorkflow($db))->history((int)$m[1]),'matches'=>$extra),200); }
 
+    if ($method==='GET' && $path==='/admin/ml/status') {
+        api_require_user($db, 'admin');
+        api_respond(array('model'=>(new OutcomeRankingModel($db))->status()), 200);
+    }
+    if ($method==='POST' && $path==='/admin/ml/train') {
+        api_require_user($db, 'admin');
+        $model = new OutcomeRankingModel($db);
+        $status = $model->train();
+        $rematched = 0;
+        if ($status['active']) {
+            $ids = $db->query("SELECT id FROM donations WHERE lifecycle_status IN ('pending', 'matched') ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
+            $matching = new MatchingService($db);
+            foreach ($ids as $id) {
+                $matching->generateAndStore((int)$id);
+                $rematched++;
+            }
+        }
+        api_respond(array('model'=>$status, 'rematched_donations'=>$rematched), 200);
+    }
     if ($method==='GET' && $path==='/admin/donations') { $u=api_require_user($db,'admin');$status=isset($_GET['status'])?$_GET['status']:'';$sql="SELECT dn.*,d.business_name,d.latitude,d.longitude,fc.name AS category_name FROM donations dn JOIN donors d ON d.id=dn.donor_id LEFT JOIN food_categories fc ON fc.id=dn.food_category_id";$params=array();if($status!==''){$sql.=' WHERE dn.lifecycle_status=?';$params[]=$status;}$sql.=' ORDER BY dn.created_at DESC LIMIT 300';$q=$db->prepare($sql);$q->execute($params);$rows=$q->fetchAll();$data=array();foreach($rows as $r){$r['public_address']='';$data[]=api_donation_row($r);}$flags=(int)$db->query("SELECT COUNT(*) FROM flags WHERE status='pending'")->fetchColumn();api_respond(array('data'=>$data,'pending_flags'=>$flags),200); }
     if ($method==='GET' && $path==='/admin/analytics') {
         $u=api_require_user($db,'admin');

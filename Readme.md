@@ -68,10 +68,12 @@ Database tests use scratch databases they create and drop; the HTTP test inserts
 `docs/DEV_NOTES.md` backup, configuration, migrations, manual checklist.
 
 ## Honest status
-The original PHP application and its existing test suites are preserved. The redesigned React website, Expo / React Native Android/iOS client and JSON API are included in this source package. The frontend dependencies could not be installed in the build sandbox, and no live MariaDB instance, browser session, Android SDK or Xcode environment was available here. Therefore, do not treat the new web/mobile clients as device-tested or production-deployed until you follow the setup and verification steps in `BUILD_GUIDE.md`.
+The original PHP application and its existing test suites are preserved. The redesigned React website, Expo / React Native Android/iOS client and JSON API are included in this source package. The React website is built into `public/` for deployment. This repository change does not certify a live production deployment; follow `BUILD_GUIDE.md` to configure the database and hosting environment.
 
 The companion clients provide role-specific donor, recipient and administrator workflows, including moderation, matching, pickup/delivery transitions, analytics, organisation verification, reports and in-app notifications. Native push, email/SMS delivery, volunteer dispatch and live road routing still require external service infrastructure and are not claimed as implemented.
 
 ## Redesigned website + Android/iOS app
+
+The admin dashboard includes a **Matching model** panel for training an optional logistic-regression ranker from real match outcomes. It requires at least 20 labeled examples (5 completed and 5 declined or withdrawn); until then, the explainable baseline remains active. See [`docs/MATCHING.md`](docs/MATCHING.md) for the classroom demo walkthrough.
 
 See [`BUILD_GUIDE.md`](BUILD_GUIDE.md) for full installation, API routes, migration, testing and deployment instructions. The existing PHP + MariaDB application and matching / workflow services remain the source of truth.

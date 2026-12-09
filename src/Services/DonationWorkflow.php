@@ -367,14 +367,16 @@ class DonationWorkflow
                 throw new WorkflowException('not_eligible', 'This donation was not offered to your organisation.');
             }
             $scored = $ranking['ranked'][0];
+            $breakdown = json_encode(['factors' => $scored['factors'], 'reasons' => $scored['reasons'], 'travel_minutes' => $scored['travel_minutes']]);
             $stmt = $this->conn->prepare('SELECT id FROM matches WHERE donation_id = ? AND recipient_id = ? FOR UPDATE');
             $stmt->execute([$d['id'], $r['id']]);
             $existingId = $stmt->fetchColumn();
             if ($existingId) {
-                $this->conn->prepare("UPDATE matches SET status = 'rejected', responded_at = ? WHERE id = ?")->execute([$this->stamp(), $existingId]);
+                $this->conn->prepare("UPDATE matches SET status = 'rejected', score = ?, distance_km = ?, score_breakdown = ?, responded_at = ? WHERE id = ?")
+                    ->execute([$scored['score'], round($scored['distance_km'], 2), $breakdown, $this->stamp(), $existingId]);
             } else {
-                $this->conn->prepare("INSERT INTO matches (donation_id, recipient_id, origin, status, score, distance_km, responded_at) VALUES (?, ?, 'algorithm', 'rejected', ?, ?, ?)")
-                    ->execute([$d['id'], $r['id'], $scored['score'], round($scored['distance_km'], 2), $this->stamp()]);
+                $this->conn->prepare("INSERT INTO matches (donation_id, recipient_id, origin, status, score, distance_km, score_breakdown, responded_at) VALUES (?, ?, 'algorithm', 'rejected', ?, ?, ?, ?)")
+                    ->execute([$d['id'], $r['id'], $scored['score'], round($scored['distance_km'], 2), $breakdown, $this->stamp()]);
             }
         });
         $this->rematch($donationId);

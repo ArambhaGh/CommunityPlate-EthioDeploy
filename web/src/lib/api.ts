@@ -3,7 +3,7 @@
 const API = import.meta.env.VITE_API_BASE || '/api/v1/index.php?route=';
 export type Role = 'donor'|'recipient'|'admin';
 export type User = {id:number;role:Role;name:string;email:string;verified?:boolean;active?:boolean};
-export type Donation = {id:number;title:string;description:string;donor:string;address:string;category:string;quantity:number|string|null;unit:string;diet:string;storage:string;pickup_start:string;pickup_end:string;expires_at:string|null;status:string;score?:number;distance_km?:number;score_breakdown?:any;scheduled_at?:string|null;latitude?:number|null;longitude?:number|null};
+export type Donation = {id:number;title:string;description:string;donor:string;address:string;category:string;quantity:number|string|null;unit:string;diet:string;storage:string;pickup_start:string;pickup_end:string;expires_at:string|null;status:string;score?:number;distance_km?:number;ml_probability?:number|null;score_breakdown?:any;scheduled_at?:string|null;latitude?:number|null;longitude?:number|null};
 export type Notice = {id:number;type:string;message:string;link:string|null;is_read:number;created_at:string};
 export function getToken(){return localStorage.getItem('cp_token')||''}
 export async function request<T=any>(path:string, options:RequestInit={}):Promise<T>{
