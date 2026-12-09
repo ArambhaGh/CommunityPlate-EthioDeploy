@@ -139,7 +139,14 @@ class MatchingService
             foreach ($ranked as $r) {
                 $insert->execute([
                     $donationId, $r['recipient_id'], $r['rank'], $r['score'], round($r['distance_km'], 2),
-                    json_encode(['factors' => $r['factors'], 'reasons' => $r['reasons'], 'travel_minutes' => $r['travel_minutes']]),
+                    json_encode([
+                        'factors' => $r['factors'],
+                        'reasons' => $r['reasons'],
+                        'travel_minutes' => $r['travel_minutes'],
+                        'scoring_method' => $r['scoring_method'] ?? 'heuristic_fallback',
+                        'ml_probability' => $r['ml_probability'] ?? null,
+                        'model_version' => $r['model_version'] ?? null,
+                    ]),
                 ]);
             }
             $this->conn->commit();
