@@ -15,7 +15,7 @@ $checks = array(
     'has notification and profile endpoints' => strpos($api, '/notifications') !== false && strpos($api, "'/profile'") !== false,
     'does not reveal donor location before acceptance' => strpos($api, '$shareLocation') !== false && strpos($api, "'Location shared after acceptance'") !== false,
     'requires the API token schema through application bootstrap' => strpos($bootstrap, "'006_api_tokens'") !== false && strpos($database, "'api_tokens' =>") !== false,
-    'provides admin controls for trained matching' => strpos($api, '/admin/ml/status') !== false && strpos($api, '/admin/ml/train') !== false && strpos($api, "api_require_user(\$db, 'admin')") !== false,
+    'provides admin controls for trained matching and isolated synthetic demo' => strpos($api, '/admin/ml/status') !== false && strpos($api, '/admin/ml/train') !== false && strpos($api, '/admin/ml/demo') !== false && strpos($api, "api_require_user(\$db, 'admin')") !== false,
     'forwards bearer auth across Apache header variants' => strpos($api, 'REDIRECT_HTTP_AUTHORIZATION') !== false && strpos($api, 'getallheaders') !== false,
     'supports website donor and organisation registration' => strpos($api, "'/auth/register'") !== false && strpos($api, 'validate_recipient_profile') !== false,
 );

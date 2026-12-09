@@ -86,7 +86,60 @@ class OutcomeRankingModel
             return $this->status();
         }
 
+        $fit = self::fit($samples);
+        $weights = $fit['weights'];
+        $bias = $fit['bias'];
+
+        $values = ['ml_active' => 1, 'ml_trained_examples' => count($samples), 'ml_positive_examples' => $positives, 'ml_negative_examples' => $negatives, 'ml_bias' => $bias];
+        foreach (self::FEATURES as $i => $feature) $values['ml_' . $feature] = $weights[$i];
+        $upsert = $this->conn->prepare('INSERT INTO matching_config (config_key, config_value, description) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE config_value = VALUES(config_value), description = VALUES(description)');
+        foreach ($values as $key => $value) $upsert->execute([$key, $value, 'Learned ranking model metadata or coefficient']);
+        return $this->status();
+    }
+
+    /** Synthetic, isolated classroom example. It never reads or writes production outcomes/config. */
+    public function demo()
+    {
+        $samples = [];
+        // Fixed seed and balanced synthetic outcomes make the demo repeatable.
+        for ($i = 0; $i < 100; $i++) {
+            $x = [];
+            for ($j = 0; $j < count(self::FEATURES); $j++) {
+                $x[] = (($i * (17 + $j * 6) + 13 + $j * 29) % 100) / 99;
+            }
+            $signal = 0.17 * $x[0] + 0.25 * $x[1] + 0.18 * $x[2] + 0.25 * $x[3] + 0.15 * $x[4];
+            $label = $signal >= 0.51 ? 1.0 : 0.0;
+            $samples[] = ['x' => $x, 'y' => $label];
+        }
+        $train = array_slice($samples, 0, 80);
+        $test = array_slice($samples, 80);
+        $fit = self::fit($train);
+        $correct = 0;
+        foreach ($test as $sample) {
+            $z = $fit['bias'];
+            foreach ($fit['weights'] as $i => $weight) $z += $weight * $sample['x'][$i];
+            $probability = 1 / (1 + exp(-max(-30, min(30, $z))));
+            if (($probability >= 0.5 ? 1.0 : 0.0) === $sample['y']) $correct++;
+        }
+        return [
+            'model_type' => 'Regularized logistic regression (synthetic classroom demo)',
+            'synthetic' => true,
+            'production_data_used' => false,
+            'production_model_changed' => false,
+            'training_examples' => count($train),
+            'test_examples' => count($test),
+            'test_accuracy_percent' => round(100 * $correct / count($test), 1),
+            'coefficients' => array_combine(self::FEATURES, array_map(function ($weight) { return round($weight, 4); }, $fit['weights'])),
+            'intercept' => round($fit['bias'], 4),
+            'features' => self::FEATURES,
+        ];
+    }
+
+    /** Fit regularized logistic regression with batch gradient descent. */
+    private static function fit(array $samples)
+    {
         $weights = array_fill(0, count(self::FEATURES), 0.0);
+        $positives = count(array_filter($samples, function ($sample) { return $sample['y'] === 1.0; }));
         $prior = max(0.01, min(0.99, $positives / count($samples)));
         $bias = log($prior / (1 - $prior));
         $rate = 0.25;
@@ -107,11 +160,7 @@ class OutcomeRankingModel
             foreach ($weights as $i => $weight) $weights[$i] -= $rate * (($grad[$i] / $n) + $regularization * $weight);
         }
 
-        $values = ['ml_active' => 1, 'ml_trained_examples' => $n, 'ml_positive_examples' => $positives, 'ml_negative_examples' => $negatives, 'ml_bias' => $bias];
-        foreach (self::FEATURES as $i => $feature) $values['ml_' . $feature] = $weights[$i];
-        $upsert = $this->conn->prepare('INSERT INTO matching_config (config_key, config_value, description) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE config_value = VALUES(config_value), description = VALUES(description)');
-        foreach ($values as $key => $value) $upsert->execute([$key, $value, 'Learned ranking model metadata or coefficient']);
-        return $this->status();
+        return ['weights' => $weights, 'bias' => $bias];
     }
 
     /** Apply learned probabilities only to rows that already passed hard safety filters. */
