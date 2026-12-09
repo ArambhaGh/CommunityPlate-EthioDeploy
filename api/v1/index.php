@@ -392,6 +392,10 @@ try {
         }
         api_respond(array('model'=>$status, 'rematched_donations'=>$rematched), 200);
     }
+    if ($method==='POST' && $path==='/admin/ml/demo') {
+        api_require_user($db, 'admin');
+        api_respond(array('demo'=>(new OutcomeRankingModel($db))->demo()), 200);
+    }
     if ($method==='GET' && $path==='/admin/donations') { $u=api_require_user($db,'admin');$status=isset($_GET['status'])?$_GET['status']:'';$sql="SELECT dn.*,d.business_name,d.latitude,d.longitude,fc.name AS category_name FROM donations dn JOIN donors d ON d.id=dn.donor_id LEFT JOIN food_categories fc ON fc.id=dn.food_category_id";$params=array();if($status!==''){$sql.=' WHERE dn.lifecycle_status=?';$params[]=$status;}$sql.=' ORDER BY dn.created_at DESC LIMIT 300';$q=$db->prepare($sql);$q->execute($params);$rows=$q->fetchAll();$data=array();foreach($rows as $r){$r['public_address']='';$data[]=api_donation_row($r);}$flags=(int)$db->query("SELECT COUNT(*) FROM flags WHERE status='pending'")->fetchColumn();api_respond(array('data'=>$data,'pending_flags'=>$flags),200); }
     if ($method==='GET' && $path==='/admin/analytics') {
         $u=api_require_user($db,'admin');
