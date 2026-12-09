@@ -30,7 +30,14 @@ Training intentionally refuses to create a model until it has at least 40 labell
 uvicorn app:app --host 127.0.0.1 --port 8001
 ```
 
-Set `COMMUNITYPLATE_ML_URL=http://127.0.0.1:8001/predict` in the PHP runtime environment. The service binds to localhost by default and should not be exposed publicly. If no trained model is available or the service is unavailable, PHP safely retains its existing explainable ranking.
+Set `COMMUNITYPLATE_ML_URL=http://127.0.0.1:8001/predict` in the PHP runtime environment. If using Docker, build from this directory and mount the trained artifact:
+
+```bash
+docker build -t communityplate-ml .
+docker run --rm -p 127.0.0.1:8001:8001 -v "$PWD/artifacts:/app/artifacts:ro" communityplate-ml
+```
+
+The service should remain on a private/local network and should not be exposed publicly without authentication and network controls. If no trained model is available or the service is unavailable, PHP safely retains its existing explainable ranking.
 
 ## Important data caveat
 
